@@ -1,9 +1,10 @@
-#include <iostream>
-/*#include <ap_int.h>
+//#include <iostream>
+#define AP_INT_MAX_W 4096
+#include <ap_int.h>
+#include <ap_float.h>
 #include <ap_fixed.h>
 #include <hls_stream.h>
-#include <hls_math.h>
-*/
+//#include <hls_math.h>
 #include <math.h>
 #include <iterator>
 /*
@@ -24,6 +25,9 @@ using namespace std;
 #define mintaSzam 3                     //22db neuronra van szukség
 
 
+////////////////////////////////// int => ap_int<bit szam>
+////////////////////////////////// float => ap_fixed<bit szam>
+////////////////////////////////// cout-ok törlése, iostream
 
 class hpNeuron 
 {
@@ -31,12 +35,15 @@ private:
 
 public:
     
-    static int sulyok[sulySor][sulyOszlop];
-    static int tanitoAllapot[mintaSzam][sulySor];
-    static int nAllapot[sulySor];
-    static int uj_Allapot[sulySor];
+    //static int
+    ap_int<3> sulyok[sulySor][sulyOszlop];
+    ap_int<3> tanitoAllapot[mintaSzam][sulySor];
+    ap_int<3> nAllapot[sulySor];
+    ap_int<2> uj_Allapot[sulySor];
     bool ismeretlenMemoria = false;
-    float eTotal[mintaSzam] = {0,0,0};
+    ap_fixed<14, 10> eTotal[mintaSzam] = {0,0,0};   //-512,511 egész részt ír le
+   
+    
 
     
     void sulySzamitas()    //ap_int bit szelesseg miatt
@@ -50,8 +57,9 @@ public:
             for(int i=0; i < sulySor; i++){
                 for (int j=0 ;j < sulyOszlop;j++)
                 {
+                    #pragma HLS PIPELINE II=1
                     if(i != j){
-                        //#pragma HLS PIPELINE II=1
+                       
                         sulyok[i][j] += tanitoAllapot[m][i] * tanitoAllapot[m][j];
                     }
                     else{
@@ -69,7 +77,7 @@ public:
         //float eTotal[mintaSzam] = {0,0,0};
         float eBias = 0;                                //Aktivacios energia osszeg
 
-        for(int m=0;m<mintaSzam;m++){
+        for(int m=0; m < mintaSzam; m++){
             eSulyok = 0;
             eBias = 0;
             eTotal[m] = 0;
@@ -77,9 +85,10 @@ public:
                 {            
                     for(int j=0; j < sulyOszlop;j++)
                     {
-                        //#pragma HLS pipeline II=1
+                        #pragma HLS unroll factor = 2
                         eSulyok += sulyok[i][j]*tanitoAllapot[m][i]*tanitoAllapot[m][j];            
                     }
+                #pragma HLS pipeline II=1
                 eBias +=  bias*tanitoAllapot[m][i];
                 }
             eTotal[m] = -0.5*eSulyok - eBias;
@@ -89,15 +98,18 @@ public:
     void frissites(){
         int seged = 0;
         int max = 0;
-            
-        do
-        {
+            /////////////////////do while elhagyasa hls-ben
+        
+            for(int m=0; m < 20; m++){   
+                #pragma hls TRIP_COUNT min = 3 max = 20 avg = 5
                 ismeretlenMemoria = false;
        
             
                 for(int i=0;i < sulySor;i++){
+                    #pragma hls PIPELINE II=1
                     seged = 0;
                     for(int j=0;j < sulyOszlop;j++){
+                        #pragma HLS UNROLL factor = 2
                         seged += sulyok[i][j] * nAllapot[j];
                     }
                     
@@ -106,15 +118,18 @@ public:
                 }
 
                 for(int i=0;i < sulySor;i++){
+                    #pragma hls PIPELINE II=1
                     if(nAllapot[i] != uj_Allapot[i]){
                             ismeretlenMemoria = true;
                     }
                     nAllapot[i] = uj_Allapot[i];
                 }
-
-                max ++;                
-
-            } while (ismeretlenMemoria != false && max <=20);
+                if (!ismeretlenMemoria) {
+                    break;
+                }
+                
+            }
+            
            
         
     }
@@ -138,11 +153,11 @@ public:
                 break;
             }
         }
-        if(talalatIndex == -1){
+       /* if(talalatIndex == -1){
             cout<<"nincs felismeres"<<endl;
         }else{
             cout<<"felismert mintaIndex: "<<talalatIndex+1<<endl;
-        }
+        }*/
 
 
         }
@@ -150,24 +165,50 @@ public:
 
 };
 
+void hpNeuron_top_function(ap_int<3> probaMinta[sulySor], ap_int<3> probaMintaKi[sulySor]){
+    
+    static hpNeuron szakdoga;
+    #pragma hls ARRAY_PARTITION variable = szakdoga.sulyok block factor = 2 dim = 2
+    #pragma hls ARRAY_PARTITION variable = szakdoga.tanitoAllapot block factor = 2 dim = 2
+    #pragma hls ARRAY_PARTITION variable = szakdoga.nAllapot block factor = 2 dim = 2
+    #pragma hls ARRAY_PARTITION variable = szakdoga.uj_Allapot block factor = 2 dim = 2
+    #pragma hls ARRAY_PARTITION variable = szakdoga.eTotal
+    
+    szakdoga.sulySzamitas();
+    szakdoga.energia();
+    
+    for (int i = 0; i < sulySor; i++) {
+        #pragma hls pipeline II=1
+        szakdoga.nAllapot[i] = probaMinta[i];
+    }
+    
+    szakdoga.energia();
+    szakdoga.energia();
+    szakdoga.felismeres();
 
-int hpNeuron :: nAllapot[sulySor];
-int hpNeuron :: uj_Allapot[sulySor];
-int hpNeuron :: sulyok[sulySor][sulyOszlop];
+    for (int i = 0; i < sulySor;i++) {
+        #pragma hls pipeline II = 1
+        probaMintaKi[i] = szakdoga.nAllapot[i];
+    }
 
- //megtanulasra mintak:
 
+    
+}
+
+
+
+
+/*
 int hpNeuron :: tanitoAllapot[mintaSzam][sulySor] = {{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
                                                   {-1, -1, 1, -1, 1, -1, -1, -1, 1, -1, 1, -1, -1,-1, 1, 1, 1, 1, 1, 1, 1, 1},
                                                   {1, 1, -1, -1, -1, -1, -1, -1, -1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, 1, 1, 1}};
-
-
+*/
 //tesztelésre létrehozni egy 2d-s tombot amibol lehessen válogatni mintákat
 
 
 int main(){
 
-    hpNeuron szakdoga;
+   /* hpNeuron szakdoga;
     szakdoga.sulySzamitas();
     szakdoga.energia();
     
@@ -178,19 +219,19 @@ int main(){
         szakdoga.nAllapot[i] = probaMinta[i];
         }
     
-    cout<<"frissites elotti energiak: "<<endl;
+    //cout<<"frissites elotti energiak: "<<endl;
     szakdoga.energia();
     for(int i=0;i<mintaSzam;i++){
         cout<<i+1<<". energia: "<<szakdoga.eTotal[i]<<endl;
     }
     //torzitas:
     
-    /*szakdoga.nAllapot[0] = 1;       
+    szakdoga.nAllapot[0] = 1;       
     szakdoga.nAllapot[1] = 1;
     szakdoga.nAllapot[2] = 1;
-    szakdoga.nAllapot[3] = 1;*/
+    szakdoga.nAllapot[3] = 1;
     szakdoga.frissites();
     szakdoga.felismeres();
-
+*/
     return 0;
 }
